@@ -5,6 +5,7 @@ import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBu
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE } from "./streamHelpers.js";
 import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
 import { dbg, isDebugEnabled } from "./debugLog.js";
+import { decloakStreamChunk } from "./claudeCloaking.js";
 
 import { SSE_DONE, SSE_HEADERS, SSE_HEADERS_NO_BUFFER } from "./sseConstants.js";
 
@@ -202,6 +203,16 @@ export function createSSEStream(options = {}) {
                     delete choice.delta.tool_calls;
                     fieldsInjected = true;
                   }
+                }
+              }
+
+              // claude->claude sem traducao: o pedido saiu com as ferramentas renomeadas (sufixo "_ide", cloaking da conta OAuth).
+              // Sem desfazer aqui, o cliente recebe "Write_ide", recusa a chamada e o historico seguinte vira "Write_ide_ide".
+              if (toolNameMap && parsed?.type === "content_block_start" && parsed.content_block?.type === "tool_use") {
+                const restaurado = decloakStreamChunk(parsed, toolNameMap);
+                if (restaurado !== parsed) {
+                  parsed.content_block = restaurado.content_block;
+                  fieldsInjected = true;
                 }
               }
 
@@ -553,9 +564,10 @@ export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, p
   });
 }
 
-export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null) {
+export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, toolNameMap = null) {
   return createSSEStream({
     mode: STREAM_MODE.PASSTHROUGH,
+    toolNameMap,
     provider,
     reqLogger,
     model,
